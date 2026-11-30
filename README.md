@@ -2,6 +2,9 @@
 
 # LongVideo · 专做口播、教程类的长视频SKILL
 
+[![Version](https://img.shields.io/badge/version-1.7-2563EB.svg?style=flat-square)](VERSION)
+[![License](https://img.shields.io/badge/license-All%20Rights%20Reserved-16A34A.svg?style=flat-square)](LICENSE)
+
 ### 我制作的成品长视频示例
 
 <table><tr>
@@ -65,6 +68,7 @@ git clone https://github.com/chenchaoge/longvideo.git ~/.claude/skills/longvideo
 longvideo/
 ├── SKILL.md             # 主流程和规矩
 ├── LICENSE              # 版权与使用条款
+├── VERSION              # 当前版本号
 ├── references/
 │   ├── 规范/            # 视频必须满足什么：画面、声音、出片格式、可选手法、影片形式、封面和文案的标准
 │   ├── 流程/            # 每一步什么时候做、读什么、写哪里、谁查、对用户的话术
