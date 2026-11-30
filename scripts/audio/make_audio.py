@@ -6,7 +6,8 @@
   可选 LEVEL = {音效名: 基础音量}（默认 1）、VARIANT = {每次随机变化的音效名}
 脚本里可以 from synth import …（振荡器、包络、滤波、混响等底层工具），也可以用任何 Python 库、调用外部工具
 两种脚本里都能直接用 c(n)、ce(n)：第 n 句字幕的起止秒（n 从 1 开始，和场景脚本一样），配乐换段、重音、停顿都用它写，配音改了自动跟着挪；别把 c、ce 用作自己的变量名
-混音：有配音 = 人声 + 配乐（自动给人声让位）+ 音效 + 采样；无配音 = 配乐 + 音效 + 采样，电平看 project.json 的 mix"""
+混音：有配音 = 人声 + 配乐（自动给人声让位）+ 音效 + 采样；无配音 = 配乐 + 音效 + 采样，电平看 project.json 的 mix
+声音核对（菜单 6）：AI 听不了声音，混音后把配乐、人声、音效、闪避按时间量出来打印，对照大纲里的声音手法用；只量不判"""
 import importlib.util
 import json
 import math
@@ -15,6 +16,7 @@ import re
 import subprocess
 import sys
 import traceback
+from collections import Counter
 
 import numpy as np
 from scipy.io import wavfile
@@ -40,6 +42,11 @@ QUIET_MIN_SEC = 1.0    # 无话段加起来不到这么多秒就不核无话段
 TARGET_LUFS = -14.0    # 成片响度
 LIMIT_DB = -4.0        # 无配音项目混音的峰值限制线（留足真峰值余量，loudnorm 才会整体等比放大而不是动态压缩）
 XFADE = 0.03           # project.json cuts 剪掉时间段后，拼接处的交叉淡化秒数
+CHECK_WIN = 5.0        # 声音核对（菜单 6）每几秒一行
+SILENCE_DB = -60.0     # 声音核对：配乐低于这个电平（dBFS）算静音
+SILENCE_MIN = 0.5      # 声音核对：静音连续多少秒才列出来
+LOW_HZ = 120           # 声音核对：「低频占比」算这个频率以下的能量
+TAIL_STEP = 3.0        # 声音核对：结尾衰减每几秒报一个数
 # 混音默认电平（dB）：无配音时配乐按 RMS 对齐到 -20dBFS 后再加 music；音效、采样按原始电平加增益
 MIX_DEFAULT = {'music': 0.0, 'sfx': -8.0, 'samples': -6.0}
 # 有配音时：music、sfx 是在按人声自动算好的电平上再加减；samples 同上按原始电平加增益
@@ -305,6 +312,7 @@ def make_mix_novoice():
     ducks = load_ducks()
     m_rms = float(np.sqrt(np.mean(m ** 2)))
     music = m * (10 ** ((-20 + mx['music']) / 20) / max(1e-9, m_rms)) * duck_env(ducks, n)[:, None]
+    write_wav(bpath('music_mixed.wav'), music)                           # 混进成片的配乐轨（闪避已算上），给菜单 6 声音核对用
     mix = music + s * 10 ** (mx['sfx'] / 20) + a * 10 ** (mx['samples'] / 20)
     cuts = tl.get('cuts', [])
     mix = apply_cuts(mix, cuts)
@@ -349,6 +357,7 @@ def make_mix():
     scene_duck = duck_env(ducks, n)
     duck = (1 - DUCK * act) * scene_duck                                 # 说话时自动让位，再叠上场景登记的闪避段
     music = m * mg * duck[:, None]
+    write_wav(bpath('music_mixed.wav'), music)                           # 混进成片的配乐轨（让位、闪避都算上了），给菜单 6 声音核对用
     sfx = s * v_peak * 0.9 * 10 ** (mx['sfx'] / 20)
     mix = v + music + sfx + a * 10 ** (mx['samples'] / 20)
     pk = np.max(np.abs(mix))
@@ -392,12 +401,97 @@ def check_music_gap(music, v_rms, speak, act, scene_duck, hop):
         raise RuntimeError('配乐电平不对：' + '，'.join(bad) + '；查配乐本身在这些段是不是比整体轻或重很多，或 project.json 的 mix.music 是不是被改了')
 
 
+def frame_db(x, hop):
+    """每 hop 个采样一帧的 RMS（dBFS），x 是单声道"""
+    nf = len(x) // hop
+    rms = np.sqrt(np.mean(x[: nf * hop].reshape(nf, hop) ** 2, axis=1) + 1e-12)
+    return 20 * np.log10(rms)
+
+
+def runs_of(mask, hop, min_sec):
+    """mask 里连续为真、长度不短于 min_sec 的段，返回 [(起秒, 止秒)]"""
+    out, start = [], None
+    for i, m in enumerate(list(mask) + [False]):
+        if m and start is None:
+            start = i
+        elif not m and start is not None:
+            if (i - start) * hop / SR >= min_sec:
+                out.append((start * hop / SR, i * hop / SR))
+            start = None
+    return out
+
+
+def check_sound():
+    """菜单 6 声音核对：按时间窗打印混进成片的配乐音量、低频占比、人声占比、音效数、闪避倍数、立体声宽度，再列静音段、采样段、闪避段、结尾衰减
+    只量不判：对不对要 AI 拿这些数去对照大纲里写了要用的声音手法（见流程/做动画.md 第 7 小步）"""
+    tl = PJ['cfg']
+    f = bpath('music_mixed.wav')
+    if not os.path.exists(f):
+        raise SystemExit('缺少混进成片的配乐轨 music_mixed.wav：先混音（菜单 3 或 4）')
+    music = read_wav(f)
+    n = len(music)
+    dur = n / SR
+    hop = int(0.02 * SR)
+    mono = music.mean(axis=1)
+    voice_rms, act_raw = None, None
+    if tl.get('voice') and os.path.exists(bpath('voice.wav')):
+        _, rms, act_raw = voice_activity(fit(read_wav(bpath('voice.wav')), n))
+        speak = act_raw > 0.6
+        voice_rms = float(np.sqrt(np.mean(rms[speak] ** 2))) if speak.any() else None
+    ref_db = 20 * math.log10(voice_rms) if voice_rms else 0.0             # 有人声：配乐报「比人声说话段低几 dB」；没有：报 dBFS
+    events = json.load(open(bpath('sfx_events.json'), encoding='utf-8')) if os.path.exists(bpath('sfx_events.json')) else []
+    sp = json.load(open(bpath('samples.json'), encoding='utf-8')) if os.path.exists(bpath('samples.json')) else {}
+    ducks, samples = sp.get('ducks', []), sp.get('samples', [])
+    denv = duck_env(ducks, n)
+    mix = read_wav(bpath('mix.wav')) if os.path.exists(bpath('mix.wav')) else None
+    print(f'声音核对：每 {CHECK_WIN:.0f} 秒一行。配乐 = {"比人声说话段低几 dB，越大越轻" if voice_rms else "dBFS（这条视频没有配音）"}；低频 = 配乐 {LOW_HZ}Hz 以下能量占比；'
+          f'人声 = 这一窗有人说话的比例；音效 = 事件数；闪避 = 场景登记的最低倍数（1 = 没登记）；宽度 = 成片左右声道相关，1 是单声道，越小越宽')
+    print('    起     止   配乐 低频% 人声% 音效  闪避  宽度')         # 中文按两格宽对齐下面的数字列
+    k = 0
+    while k * CHECK_WIN < dur - 0.01:
+        a, b = k * CHECK_WIN, min(dur, (k + 1) * CHECK_WIN)
+        ia, ib = int(a * SR), int(b * SR)
+        e = float(np.mean(mono[ia:ib] ** 2)) + 1e-12
+        m_db = ref_db - 10 * math.log10(e) if voice_rms else 10 * math.log10(e)
+        spec = np.abs(np.fft.rfft(mono[ia:ib] * np.hanning(ib - ia))) ** 2   # 这一窗的频谱，算 LOW_HZ 以下占多少能量
+        low_pct = 100 * float(spec[np.fft.rfftfreq(ib - ia, 1 / SR) < LOW_HZ].sum() / max(spec.sum(), 1e-12))
+        v_pct = f'{100 * float(np.mean(act_raw[ia // hop: max(ia // hop + 1, ib // hop)] > 0.6)):5.0f}' if act_raw is not None else '    -'
+        sfx_n = sum(1 for ev in events if a <= ev['t'] < b)
+        width = '    -'
+        if mix is not None:
+            seg = mix[ia:ib]
+            if seg.shape[0] > 1 and seg[:, 0].std() > 1e-6 and seg[:, 1].std() > 1e-6:
+                width = f'{float(np.corrcoef(seg[:, 0], seg[:, 1])[0, 1]):5.2f}'
+        print(f'{a:6.1f} {b:6.1f} {m_db:6.1f} {low_pct:5.0f} {v_pct} {sfx_n:4d} {float(denv[ia:ib].min()):5.2f} {width}')
+        k += 1
+    sil_hop = int(0.1 * SR)
+    silences = runs_of(frame_db(mono, sil_hop) < SILENCE_DB, sil_hop, SILENCE_MIN)
+    print(f'配乐静音段（低于 {SILENCE_DB:.0f}dBFS 连续 {SILENCE_MIN} 秒以上）：' + ('、'.join(f'{a:.1f}～{b:.1f}' for a, b in silences) if silences else '没有'))
+    print(f'闪避段 {len(ducks)} 段：' + ('；'.join(f"{d['t0']:.1f}～{d['t1']:.1f} 压到 {d.get('level', 0.4)} 倍" for d in ducks) if ducks else '没有'))
+    print(f'采样段（真原声等）{len(samples)} 段：' + ('；'.join(f"{s['t']:.1f} 起 {s.get('dur') or '到结尾'}{'' if s.get('dur') is None else ' 秒'} {os.path.basename(s['file'])}" for s in samples) if samples else '没有'))
+    cnt = Counter(ev['name'] for ev in events)
+    print(f'音效 {len(events)} 个事件、{len(cnt)} 种，每分钟 {len(events) / max(dur, 1) * 60:.1f} 个；最多的：' + ('、'.join(f'{k} {v}' for k, v in cnt.most_common(5)) if cnt else '没有'))
+    t_end = (int(np.flatnonzero(act_raw > 0.6)[-1]) + 1) * hop / SR if act_raw is not None and (act_raw > 0.6).any() else max(0.0, dur - 15)
+    tail = []
+    t = t_end
+    while t < dur - 0.01:
+        ia, ib = int(t * SR), int(min(dur, t + TAIL_STEP) * SR)
+        e = float(np.mean(mono[ia:ib] ** 2)) + 1e-12
+        tail.append(f'{t:.1f}s {ref_db - 10 * math.log10(e) if voice_rms else 10 * math.log10(e):.1f}')
+        t += TAIL_STEP
+    print(('人声最后一句止于' if act_raw is not None else '最后 15 秒从') + f' {t_end:.1f} 秒，之后配乐每 {TAIL_STEP:.0f} 秒一个数（{"比人声低几 dB" if voice_rms else "dBFS"}）：' + ('  '.join(tail) if tail else '没有余下的时间'))
+
+
 def main():
-    print('==== 音频制作 ====\n1. 生成配乐\n2. 生成音效轨\n3. 混音（人声/配乐/音效/采样，响度标准化）\n4. 全部执行\n5. 生成采样轨（游戏原声、实机原声）')
+    print('==== 音频制作 ====\n1. 生成配乐\n2. 生成音效轨\n3. 混音（人声/配乐/音效/采样，响度标准化）\n4. 全部执行\n5. 生成采样轨（游戏原声、实机原声）\n'
+          '6. 声音核对（混音后：按时间打印配乐音量、低频占比、人声占比、音效数、闪避、立体声宽度，加静音段、采样段、结尾衰减；只量不判，对照大纲里的声音手法用）')
     ch = input('请选择: ').strip()
-    if ch not in ('1', '2', '3', '4', '5'):
+    if ch not in ('1', '2', '3', '4', '5', '6'):
         raise SystemExit('编号无效')                              # 输错编号不能打印【结束】，免得被当成这一步跑成了
     load_project()
+    if ch == '6':
+        check_sound()
+        return
     if ch in ('1', '4'):
         make_music()
     if ch in ('2', '4'):

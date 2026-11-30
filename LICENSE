@@ -50,7 +50,7 @@
 
 ## 5. 第三方内容
 
-5.1 `scripts/fonts/NotoSansSC-Bold.ttf` 是思源黑体粗体（Noto Sans SC），继续按 SIL Open Font License 1.1 使用，见 `scripts/fonts/OFL.txt`。
+5.1 `assets/fonts/NotoSansSC-Bold.ttf` 是思源黑体粗体（Noto Sans SC），继续按 SIL Open Font License 1.1 使用，见 `assets/fonts/OFL.txt`。
 
 5.2 `scripts/jianying/jycrypto.py` 调用剪映加解密函数的做法参考了开源项目 jy-draftc（github.com/wenshui330/jy-draftc，MIT 许可）。
 

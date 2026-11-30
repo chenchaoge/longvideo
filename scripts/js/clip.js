@@ -64,6 +64,56 @@ function Clip(t0, key, o = {}) {
   return e;
 }
 
+// ---------- 素材取景：全貌 → 推近到重点（规范/画面质量要求.md「素材」）；源图可以是 IMG 的图或 clipImg 的帧，坐标都是源图像素 ----------
+// 取景关键帧 [[t 全片秒, x, y, w, h, 缓动?], ...] → 这一刻的取景框 [x,y,w,h]：中心线性、宽高对数插值（推拉匀速）；两帧同一时刻 = 硬跳
+function rectAt(keys, t) {
+  const pick = (k) => [k[1], k[2], k[3], k[4]];
+  if (t <= keys[0][0]) return pick(keys[0]);
+  for (let i = 1; i < keys.length; i++) {
+    if (t <= keys[i][0]) {
+      const a = keys[i - 1], b = keys[i], u = b[0] > a[0] ? (b[5] || E.ioC)(clamp((t - a[0]) / (b[0] - a[0]))) : 1;
+      if (u >= 1) return pick(b);                                        // 到点取原值，免得 exp(log) 带出小数尾巴
+      const lg = (p, q) => (p === q ? p : Math.exp(lerp(Math.log(p), Math.log(q), u)));   // 不变的边不走 exp(log)，免得带出小数尾巴
+      const w = lg(a[3], b[3]), h = lg(a[4], b[4]);
+      const cx = lerp(a[1] + a[3] / 2, b[1] + b[3] / 2, u), cy = lerp(a[2] + a[4] / 2, b[2] + b[4] / 2, u);
+      return [cx - w / 2, cy - h / 2, w, h];
+    }
+  }
+  return pick(keys[keys.length - 1]);
+}
+// 把取景 v 的比例等比装进最大框 B [x,y,w,h]（不变形，刚好放得下）；anchor 'left' 贴左上、'center' 横向居中
+function fitBox(B, v, anchor = 'left') {
+  const s = Math.min(B[2] / v[2], B[3] / v[3]), w = v[2] * s, h = v[3] * s;
+  return [anchor === 'center' ? B[0] + (B[2] - w) / 2 : B[0], B[1], w, h];
+}
+// 把 im 源图上 v [x,y,w,h] 那一块画进屏幕框 box [x,y,w,h]。o.fit 框按 v 的比例自适应（o.anchor）；o.r 圆角
+//   o.hls [{r:[x,y,w,h] 源图坐标, p 刷出进度 0～1, color}] 荧光笔（正片叠底，只刷念到的那几行）；o.masks [[x,y,w,h]] 源图坐标打马赛克（o.cell 格子大小，源图像素）
+//   返回 {box, sc 放大倍数, p(sx, sy) 源图坐标 → 屏幕坐标}，给在上面叠画箭头、圈、字用
+function drawView(g, im, v, box, o = {}) {
+  if (o.fit) box = fitBox(box, v, o.anchor);
+  const [bx, by, bw, bh] = box, sc = bw / v[2];
+  const p = (sx, sy) => [bx + (sx - v[0]) * sc, by + (sy - v[1]) * sc];
+  if (!im) return { box, sc, p };
+  g.save();
+  if (o.r) { rr(g, bx, by, bw, bh, o.r); g.clip(); } else { g.beginPath(); g.rect(bx, by, bw, bh); g.clip(); }
+  g.imageSmoothingQuality = 'high';
+  g.drawImage(im, v[0], v[1], v[2], v[3], bx, by, bw, bh);
+  for (const hl of o.hls || []) {
+    const k = clamp(hl.p ?? 1); if (k <= 0) continue;
+    const [x, y] = p(hl.r[0], hl.r[1]), w = hl.r[2] * sc, h = hl.r[3] * sc;
+    g.save(); g.globalCompositeOperation = 'multiply'; g.fillStyle = hl.color || '#FFE14D'; g.fillRect(x - 3, y, (w + 6) * k, h); g.restore();
+  }
+  for (const m of o.masks || []) {                       // 马赛克：先缩小再放大、关掉平滑
+    const cell = o.cell || 6, sw = Math.max(1, Math.round(m[2] / cell)), sh = Math.max(1, Math.round(m[3] / cell));
+    const [x, y] = p(m[0], m[1]), w = m[2] * sc, h = m[3] * sc;
+    const c2 = document.createElement('canvas'); c2.width = sw; c2.height = sh;
+    const g2 = c2.getContext('2d'); g2.imageSmoothingEnabled = true; g2.drawImage(im, m[0], m[1], m[2], m[3], 0, 0, sw, sh);
+    g.save(); g.imageSmoothingEnabled = false; g.drawImage(c2, 0, 0, sw, sh, x, y, w, h); g.restore();
+  }
+  g.restore();
+  return { box, sc, p };
+}
+
 // 实机画面在屏时长（各使用区间取并集，count:false 的不算；cuts 剪掉的段不算）
 function clipSeconds(cuts = []) {
   const iv = CLIP_USES.filter(u => u.count).map(u => [u.t0, u.t1]).sort((a, b) => a[0] - b[0]);

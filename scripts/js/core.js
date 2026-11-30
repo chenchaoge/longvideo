@@ -150,6 +150,22 @@ function applyCam(g, cam, ox, oy) {
   if (cam.s !== undefined && cam.s !== 1) g.scale(cam.s, cam.s);
   g.translate(-ox, -oy);
 }
+// 镜头推近自己画的内容：keys [[t 全片秒, cx, cy, s, 缓动?], ...] 让场景里 (cx, cy) 这一点落到变换中心（默认 CX/CY）、放大 s 倍；
+// 中心线性、倍数对数插值（推拉匀速），两帧同一时刻 = 硬跳；返回的函数直接给 scene 的 cam；o.camX/camY 要和 scene 的 camX/camY 一致
+function camKeys(keys, o = {}) {
+  const ox = o.camX ?? CX, oy = o.camY ?? CY;
+  const at = (t) => {
+    if (t <= keys[0][0]) return keys[0];
+    for (let i = 1; i < keys.length; i++) {
+      if (t <= keys[i][0]) {
+        const a = keys[i - 1], b = keys[i], u = b[0] > a[0] ? (b[4] || E.ioC)(clamp((t - a[0]) / (b[0] - a[0]))) : 1;
+        return u >= 1 ? b : [t, lerp(a[1], b[1], u), lerp(a[2], b[2], u), a[3] === b[3] ? a[3] : Math.exp(lerp(Math.log(a[3]), Math.log(b[3]), u))];
+      }
+    }
+    return keys[keys.length - 1];
+  };
+  return (lt, t) => { const [, cx, cy, s] = at(t); return { s, x: s * (ox - cx), y: s * (oy - cy) }; };   // 使 ox + x + s·(cx − ox) = ox
+}
 
 // ---------- 帧渲染：先清成黑底，再按顺序画各场景，最后画顶层元素 ----------
 function renderAt(t) {

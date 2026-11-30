@@ -2,7 +2,7 @@
 """剪映草稿加解密（通用）：调用剪映自带 videoeditor.dll 里的 EncryptUtils 导出函数
 剪映 6.0 起草稿的 draft_content.json、draft_meta_info.json 是密文（AES-GCM，密钥在 dll 里，外面算不出来），
 所以不自己解，直接让剪映自己的 dll 来加解密；做法来自 github.com/wenshui330/jy-draftc（MIT），用 Python ctypes 调同样的三个函数
-剪映 11.5.0 实测可用；以后剪映改了函数名或加密方式，按 references/剪映加解密.md 调查，修好后改这个文件"""
+剪映 11.5.0 实测可用；以后剪映改了函数名或加密方式，按 references/工具/剪映加解密.md 调查，修好后改这个文件"""
 import ctypes
 import os
 import re

@@ -55,7 +55,7 @@ function outTime(ts) {                                                          
 async function boot() {
   const q = new URLSearchParams(location.search);
   window.addEventListener('error', (e) => { window.BOOT_ERROR = window.BOOT_ERROR || `${e.message} @ ${e.filename}:${e.lineno}`; });
-  TL = await (await fetch(DRAFT + 'project.json')).json();
+  TL = await (await fetch(DRAFT + 'project.json?v=chencglv')).json();
   CUTS = (TL.cuts || []).map(([a, b]) => [a, b]).sort((x, y) => x[0] - y[0]);
   DUR = TL.duration - CUTS.reduce((s, [a, b]) => s + b - a, 0);
   if (TL.subs) parseSRT(await (await fetch(BASE + TL.subs)).text());   // 无字幕项目（如宣传片）可不配

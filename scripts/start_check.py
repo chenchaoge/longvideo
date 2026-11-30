@@ -1,4 +1,4 @@
-"""开工检查（不用输入，在哪个目录跑都行）：查这台电脑能不能做视频，缺什么指到 references/装软件.md 对应的那一节
+"""开工检查（不用输入，在哪个目录跑都行）：查这台电脑能不能做视频，缺什么指到 references/工具/装软件.md 对应的那一节
 查 7 项：系统、Python、Python 库、Node.js 和渲染用的库、ffmpeg 和 ffprobe（要能烧字幕、写字）、渲染用的浏览器、思源字体；Mac 再查 OpenChatCut 装没装
 不查的：Windows 剪映（第 1 步用 draft.py 菜单 8 另外查）、AI 连没连上 OpenChatCut（第 1 步 AI 自己查）
 倒数第二行是「都通过了」或「有几项要处理」，最后一行是【结束】或【出错】（和其他工具一致，调用方只认它判断跑完没有）
@@ -15,7 +15,7 @@ import traceback
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent                        # skill 的 scripts/
-GUIDE = 'references/装软件.md'                                 # 装法只写在这份文档里，这里只指过去
+GUIDE = 'references/工具/装软件.md'                                 # 装法只写在这份文档里，这里只指过去
 SYSTEMS = {'Windows': 'Windows', 'Darwin': 'Mac'}             # platform.system() → browsers.json 的键
 MIN_PYTHON = (3, 11)                                          # scipy 1.16 要 3.11 起；Mac 自带的 python3 是 3.9，不够
 MIN_NODE = 18                                                 # playwright-core 要 Node 18 起

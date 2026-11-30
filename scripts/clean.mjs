@@ -3,7 +3,7 @@
 // 只看三处：
 // - 工程文件/第X稿文件/中间文件/：只删按名字认得出的工具生成文件（render.mjs、audio/make_audio.py 出片时生成的）
 // - 工程文件/临时文件/：AI 做这条视频时放的一次性文件，里面的都删（文件夹本身留着）
-// - 顶层的改动预览图 第X稿改动预览_<标题>.png（render.mjs 菜单 12 出的）
+// - 顶层的改动预览图 第X稿改动预览_<标题>.png 和样张 第X稿样张.png（都是 render.mjs 菜单 12 出的）、片段预览 第X稿预览_<起>-<止>.mp4（菜单 14 出的）
 // 认不出的文件、链接（和含链接的文件夹）都不动；用脚本删、不让 AI 自己删，是怕删错、删多；顶层有成片（项目做完）才让删
 import fs from 'node:fs';
 import path from 'node:path';
@@ -18,10 +18,10 @@ const TOP_N = 10;                                             // 统计时列出
 // 认得出的工具生成文件（都在 中间文件/ 顶层），名字和 render.mjs、make_audio.py 里的一致
 const KNOWN_DIRS = ['chunks', 'check', 'qa', 'clips'];         // render.mjs：分段视频、抽帧检查、质检图、实机片段帧（整个文件夹都是工具生成的）
 const KNOWN_FILES = ['video_noaudio.mp4', 'burn.srt', 'burn.ass', 'sfx_events.json', 'samples.json',   // render.mjs：无声画面、烧字幕用的字幕、音效和采样事件表
-  'voice.wav', 'music.wav', 'sfx.wav', 'samples.wav', 'mix_raw.wav', 'mix.wav', 'sfx_scale.npy'];   // make_audio.py：各条音轨、混音
+  'voice.wav', 'music.wav', 'music_mixed.wav', 'sfx.wav', 'samples.wav', 'mix_raw.wav', 'mix.wav', 'sfx_scale.npy'];   // make_audio.py：各条音轨、混进成片的配乐轨、混音
 const KNOWN_RE = [/^片段_[\d.]+_[\d.]+\.mp4$/];                // render.mjs 菜单 2 渲染的片段
 const TEMP_DIR = '临时文件';                                    // 工程文件/临时文件/：AI 做这条视频时放的一次性文件（SKILL.md「目录约定」）
-const CHANGE_RE = /^第[一二三四五六七八九十]+稿改动预览_.+\.png$/;   // 顶层的改动预览图（render.mjs 的 CHANGE_TAG）
+const CHANGE_RE = /^第[一二三四五六七八九十]+稿(?:(?:改动预览_.+|样张)\.png|预览_[\d.]+-[\d.]+\.mp4)$/;   // 顶层的改动预览图、样张（render.mjs 菜单 12 出的，名字见它的 CHANGE_TAG、SAMPLE_TAG）和片段预览（菜单 14，SEG_PREVIEW_TAG）
 
 // ---------- 输入（兼容管道输入） ----------
 const piped = !process.stdin.isTTY;
@@ -89,7 +89,7 @@ function scan() {
       add(rel(tmp), ts);
     }
   }
-  add('顶层的改动预览图', fs.readdirSync(WORK).filter(n => CHANGE_RE.test(n) && fs.lstatSync(path.join(WORK, n)).isFile())
+  add('顶层的改动预览图、样张和片段预览',fs.readdirSync(WORK).filter(n => CHANGE_RE.test(n) && fs.lstatSync(path.join(WORK, n)).isFile())
     .map(n => ({ p: path.join(WORK, n), files: filesIn(path.join(WORK, n)) })));
   r.files = r.groups.flatMap(g => g.files);
   return r;

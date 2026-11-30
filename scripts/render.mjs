@@ -1,7 +1,7 @@
 // ================= 动画工具（菜单启动）：文本转 UTF-8 / 文稿转字幕 / 配音字幕预览 / 初始化项目 / 并行渲染 / 抽帧检查 / 改动预览图 / 导出音效表 / 出片 / 预览 / 成片质检 / 出封面 =================
 // 作者：陈朝歌chen（GitHub chenchaoge）
 // 在用户工作目录里运行（cd 过去再 node <本脚本>）：工作目录 = 一条视频，用户只准备 文稿（任何格式）和素材；
-// 要给用户看的（超长字幕清单、配音字幕预览、改动预览图、成片、封面）放工作目录顶层，其余都放 工程文件/：各稿通用的（开场核对、进度记录、初版 SRT、剪映导出的配音和 SRT）放 工程文件/ 下，随稿变化的（动画大纲、project.json、AI 写的字幕、场景脚本/、中间文件/）放 工程文件/第N稿文件/
+// 要给用户看的（超长字幕清单、配音字幕预览、样张、片段预览、改动预览图、成片、封面）放工作目录顶层，其余都放 工程文件/：各稿通用的（开场核对、进度记录、初版 SRT、剪映导出的配音和 SRT）放 工程文件/ 下，随稿变化的（动画大纲、画面检查.md、project.json、AI 写的字幕、场景脚本/、中间文件/）放 工程文件/第N稿文件/
 // 配乐、音效、混音另用 audio/make_audio.py
 import http from 'node:http';
 import crypto from 'node:crypto';
@@ -27,13 +27,24 @@ const notDraft = f => !path.parse(f).name.endsWith(DRAFT_TAG);   // 找对齐好
 const LONG_FILE = `超过每行${WARN_LEN}个字的字幕.txt`;               // 超长清单的文件名（放工作目录顶层）
 const END_MARK = '【结束】', ERR_MARK = '【出错】';                 // 程序最后一行打印其中一个，调用方只认这两个判断跑完没有
 const CHECK_FILE = '开场核对.json';                              // 开场核对结果（在 工程文件/ 里），菜单 9 从这里取要转字幕的稿：voiceScript（要念的文字稿），没有就用 script（整篇文稿，只认 TXT）
+const CHECK_RECORD = '画面检查.md';                              // 每段画面按部门写的检查记录（AI 写在本稿目录里）：菜单 1、5 先查它齐不齐才跑，格式见 references/流程/画面检查记录.md
+const QUALITY_DOC = path.join(ROOT, '..', 'references', '规范', '画面质量要求.md');   // 菜单 3 抽帧后把它的「5 条要求」原文打印出来，让检查时规则在眼前；文字只存文档这一处
+const LAYOUT_DOC = path.join(ROOT, '..', 'references', '规范', '画面排版和素材检查.md');   // 菜单 3 还打印它的「5 条要求」
+const LECTURE_DOC = path.join(ROOT, '..', 'references', '规范', '讲解视频画面要求.md');   // 开场核对 readAll 为 true（讲解类）时，菜单 3 还打印它的「5 条做法」
+const RECORD_DOC = path.join(ROOT, '..', 'references', '流程', '画面检查记录.md');   // 菜单 3 还把它整份打印出来：怎么写、哪条写哪行
+const RECORD_LABELS = ['美术', '镜头', '动效', '特效', '剪辑', '素材', '结论'];   // 检查记录每段必有的 7 行：六个部门各一行加结论
+const RECORD_SKIP = ['特效', '素材'];                            // 这两行可以写「不用」加原因（这段没素材、导演阐述定了不用特效）
+const OUTLINE = '动画大纲.md';                                   // 导演案头工作写在本稿的这个文件里：菜单 1、5 先查四节都在、台本写到了每一句，格式见 references/流程/导演案头工作.md
+const OUTLINE_SECS = ['剧本分析', '导演阐述', '美术设定', '分镜头台本'];   // 动画大纲.md 必有的四节（## 标题）
+const RECORD_MIN = 10;                                        // 每行标签后至少几个字才算写了（结论行、写「不用」的同步和素材行除外）
+const RECORD_TOL = 0.5;                                       // 各段起止盖住全片的容差（秒）
 const OS_NAME = { win32: 'Windows', darwin: 'Mac' }[process.platform];   // 只支持 Windows、Mac；和 browsers.json 的键一致
 const BROWSERS = path.join(ROOT, 'browsers.json');               // 渲染用的浏览器：各系统按顺序找的位置（开工检查 start_check.py 也读它）
 const FPS = 30;
 const WORKERS = 2;                                            // 并行渲染进程数（内存紧张，取 2）
 const SEG_FRAMES = 900;                                       // 每个分段帧数（30 秒）
 const JPEG_Q = 0.95;
-// 出片格式标准（详见 references/视频动画出片格式标准.md）：横竖版都是 5 分钟以内 1080P、超过 720P；30 帧、x264 slow + 动画优化 + CRF 23、AAC 256k
+// 出片格式标准（详见 references/规范/视频动画出片格式标准.md）：横竖版都是 5 分钟以内 1080P、超过 720P；30 帧、x264 slow + 动画优化 + CRF 23、AAC 256k
 const CANVAS = { 横版: [1920, 1080], 竖版: [1080, 1920] };      // 母版画布（project.json 的 orientation）
 const SMALL_AFTER = 300;                                      // 成片超过这么多秒就缩到 720P（横竖版一样；控制体积，免得平台二次压缩）；不超过的不缩，出 1080P
 const SMALL_SIZE = { 横版: [1280, 720], 竖版: [720, 1280] };
@@ -44,7 +55,9 @@ const PREVIEW_SIZE = { 横版: [1280, 720], 竖版: [720, 1280] };    // 预览�
 const PREVIEW_X264 = ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '28', '-pix_fmt', 'yuv420p'];
 const CHANGE_TAG = '改动预览';                                  // 按用户意见改了画面后给用户看的预览图：顶层 <第X稿>改动预览_<标题>.png（第 9 步清理会删，名字要和 clean.mjs 一致）
 const CHANGE_COLS = { 横版: 2, 竖版: 4 };                        // 改动预览图每行几张（每张按画布一半大小）
-const COVER_SIZES = { '16比9': [1920, 1080], '4比3': [1440, 1080], '3比4': [1080, 1440], '9比16': [1080, 1920] };   // 封面比例和像素（第 7 步，见 references/做封面.md）
+const SAMPLE_TAG = '样张';                                      // 菜单 12 标题输入「样张」时出的是顶层 <第X稿>样张.png（第 5 步第 3 小步给用户看的全片画面样子；第 9 步清理会删，名字要和 clean.mjs 一致）
+const SEG_PREVIEW_TAG = '预览';                                 // 菜单 14 片段预览：顶层 <第X稿>预览_<起>-<止>.mp4（第 5 步第 5 小步定标段做完给用户看；第 9 步清理会删，名字要和 clean.mjs 一致）
+const COVER_SIZES = { '16比9': [1920, 1080], '4比3': [1440, 1080], '3比4': [1080, 1440], '9比16': [1080, 1920] };   // 封面比例和像素（第 7 步，见 references/规范/封面标准.md）
 const COVER_DIR = '封面制作', COVER_RE = /^封面_(\d+)\.js$/;     // 封面脚本：工程文件/封面制作/封面_<版本号>.js，一版一个、旧版不删；目录第 7 步定了要做封面才建，这里不建
 const COVER_MAX = 2 * 1024 * 1024;                            // 封面上限 2MB（YouTube 的限制，三个平台都按它）
 const COVER_Q = [0.92, 0.87, 0.82, 0.77, 0.72];               // 封面 JPG 质量，超过上限就往下降一档
@@ -99,12 +112,12 @@ const outSeq = () => {                                        // 工作目录里
 };
 const outFile = (n) => path.join(WORK, `${PJ.cfg.name}_${n}.mp4`);           // 无字幕版（要放进剪辑软件再加工时用）
 const subFile = (n) => path.join(WORK, `${PJ.cfg.name}_${n}_字幕.mp4`);      // 带字幕版（有字幕的项目才出）
-// 烧字幕：思源黑体 Bold 白字黑边贴底（fonts/ 里的静态粗体，从系统思源黑体可变字体导出，SIL OFL；系统那个可变字体烧字幕只认得最细一档）
+// 烧字幕：思源黑体 Bold 白字黑边贴底（assets/fonts/ 里的静态粗体，从系统思源黑体可变字体导出，SIL OFL；系统那个可变字体烧字幕只认得最细一档）
 // 字号、描边、边距按 libass 默认 288 行高换算（字号随画面高度缩放）：横版 21.33 ≈ 720P 画面 53 像素、1080P 画面 80 像素（实测一个字约 55 像素宽，
 // 30 个字一行 1654 像素；白字上沿 y 931、下沿 y 982，含描边 y 924～989；字的下沿离底 97 由 MarginV=23 定（按剪映草稿里的字幕位置定的，参数只有整数档，98 取不到）；
 // 一行容许宽 1710 像素由 MarginL=MarginR=21 定（左右各空 105），31 个字一行放得下、32 个字折两行）；
 // 竖版不走这套：先用 portrait_subs.mjs 转成 ASS（自己折行、每行单独定位，行距才能做到 60），样式写在 ASS 里
-const SUB_FONT_DIR = path.join(ROOT, 'fonts');
+const SUB_FONT_DIR = path.join(ROOT, '..', 'assets', 'fonts');
 const SUB_FONT = path.join(SUB_FONT_DIR, 'NotoSansSC-Bold.ttf');   // 竖版折行量字宽用，和烧字幕是同一个字体
 const SUB_STYLE = 'FontName=Noto Sans SC,Bold=1,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,BorderStyle=1,Shadow=0,FontSize=21.33,Outline=1.65,MarginV=23,MarginL=21,MarginR=21';   // 横版
 
@@ -293,7 +306,7 @@ function browserPath() {                                      // browsers.json �
   if (!OS_NAME) throw new Error(`只支持 Windows 和 Mac，这台电脑是 ${process.platform}`);
   const list = JSON.parse(fs.readFileSync(BROWSERS, 'utf8'))[OS_NAME] || [];
   const found = list.map(p => p.replace(/^~(?=\/)/, os.homedir())).find(p => fs.existsSync(p));
-  if (!found) throw new Error(`没找到渲染用的浏览器：照 references/装软件.md 装好再跑（找过的位置见 ${BROWSERS}）`);
+  if (!found) throw new Error(`没找到渲染用的浏览器：照 references/工具/装软件.md 装好再跑（找过的位置见 ${BROWSERS}）`);
   return found;
 }
 
@@ -402,6 +415,76 @@ async function renderAll(t0s = 0, t1s = null) {
   return outV;
 }
 
+// ---------- 画面检查记录（本稿 画面检查.md）：AI 每段抽帧后按部门写的结论；菜单 1、5 先查它和动画大纲.md 齐不齐，菜单 3 抽帧后打印要对照的各条（讲解类再打印 5 条做法） ----------
+function docSection(doc, heading) {                           // references 文档里某一节（## 标题）的原文
+  if (!fs.existsSync(doc)) return null;
+  const m = fs.readFileSync(doc, 'utf8').replace(/^﻿/, '').match(new RegExp(`(?:^|\\n)## ${heading}[^\\n]*\\n([\\s\\S]*?)(?=\\n## |$)`));   // 到下一节标题或文件末尾为止（不开 m 标志，$ 只认文件末尾）
+  return m ? m[1].trim() : null;
+}
+function isLecture() {                                        // 开场核对的 readAll 为 true = 有配音的讲解类（规范/讲解视频画面要求.md「什么视频用」）
+  const ck = path.join(ENG, CHECK_FILE);
+  if (!fs.existsSync(ck)) return false;
+  try { return JSON.parse(fs.readFileSync(ck, 'utf8')).readAll === true; } catch { return false; }
+}
+function checkRecord() {
+  const where = `${ENG_DIR}/${PJ.draftName}/${CHECK_RECORD}`;
+  const f = path.join(PJ.draft, CHECK_RECORD);
+  if (!fs.existsSync(f)) throw new Error(`没有 ${where}：第 5 小步每段抽帧后要按部门把结论写进去（格式见 references/流程/画面检查记录.md），写完再渲染、出片`);
+  const secs = [];                                            // 每段 {t0, t1, title, lines: {标签: 内容}}
+  let cur = null;
+  for (const raw of fs.readFileSync(f, 'utf8').replace(/^﻿/, '').split(/\r?\n/)) {
+    const h = raw.match(/^##\s*(\d+(?:\.\d+)?)\s*[～~\-–—]+\s*(\d+(?:\.\d+)?)/);   // 节标题「## 起～止 ……」
+    if (h) { cur = { t0: Number(h[1]), t1: Number(h[2]), title: raw.replace(/^##\s*/, '').trim(), lines: {} }; secs.push(cur); continue; }
+    if (!cur) continue;
+    const m = raw.match(/^\s*-\s*\**([^*：:]+?)\**\s*[：:]\s*(.*)$/);   // 「- 标签：内容」，标签加不加粗都认
+    if (m && RECORD_LABELS.includes(m[1].trim())) cur.lines[m[1].trim()] = m[2].trim();
+  }
+  if (!secs.length) throw new Error(`${where} 里没有按「## 起～止」写的段落：每个制作段一节，标题写起止秒，如「## 0～16.10 S1 开头」（格式见 references/流程/画面检查记录.md）`);
+  const bad = [];
+  for (const s of secs) {
+    if (!(s.t1 > s.t0)) bad.push(`「${s.title}」的起止秒不对`);
+    for (const k of RECORD_LABELS) {
+      const v = s.lines[k];
+      if (v === undefined) { bad.push(`「${s.title}」缺「${k}」这一行`); continue; }
+      const ok = k === '结论' ? v.length > 0 : v.length >= RECORD_MIN || (/^不用/.test(v) && RECORD_SKIP.includes(k));
+      if (!ok) bad.push(`「${s.title}」的「${k}」没写内容（要写画面里的事实和时间点，至少 ${RECORD_MIN} 个字）`);
+    }
+  }
+  const dur = PJ.cfg.duration;
+  let end = 0;
+  for (const s of [...secs].sort((a, b) => a.t0 - b.t0)) {   // 各段起止连起来要盖住 0～全片时长，重叠不算错
+    if (s.t0 > end + RECORD_TOL) bad.push(`${end.toFixed(2)}～${s.t0.toFixed(2)} 秒没有检查记录`);
+    end = Math.max(end, s.t1);
+  }
+  if (end < dur - RECORD_TOL) bad.push(`${end.toFixed(2)}～${dur} 秒没有检查记录`);
+  if (bad.length) throw new Error(`${where} 不齐，补完再跑（格式见 references/流程/画面检查记录.md）：\n  ${bad.join('\n  ')}`);
+  console.log(`画面检查记录齐全：${secs.length} 段，盖住全片 ${dur} 秒`);
+}
+function checkOutline() {                                     // 菜单 1、5 先查本稿 动画大纲.md：四节都在、都写了内容；有字幕时分镜头台本用「第 N 句」「第 N～M 句」写到了每一句（格式见 references/流程/导演案头工作.md）
+  const where = `${ENG_DIR}/${PJ.draftName}/${OUTLINE}`;
+  const f = path.join(PJ.draft, OUTLINE);
+  if (!fs.existsSync(f)) throw new Error(`没有 ${where}：第 2、3 小步按 references/流程/导演案头工作.md 写好四节再渲染、出片`);
+  const bad = [];
+  const secs = Object.fromEntries(OUTLINE_SECS.map(s => [s, docSection(f, s)]));
+  for (const s of OUTLINE_SECS) {
+    if (secs[s] === null) bad.push(`缺「## ${s}」这一节`);
+    else if (secs[s].length < RECORD_MIN) bad.push(`「## ${s}」没写内容`);
+  }
+  if (PJ.cfg.subs && secs['分镜头台本']) {
+    const n = fs.readFileSync(path.join(PJ.dir, PJ.cfg.subs), 'utf8').split('-->').length - 1;   // 字幕有几句
+    const got = new Set();
+    for (const m of secs['分镜头台本'].matchAll(/第\s*(\d+)\s*(?:[～~\-–—至到]\s*(?:第\s*)?(\d+))?\s*句/g)) {
+      const a = Number(m[1]), b = m[2] ? Number(m[2]) : a;
+      for (let i = a; i <= b; i++) got.add(i);
+    }
+    const miss = [];
+    for (let i = 1; i <= n; i++) if (!got.has(i)) miss.push(i);
+    if (miss.length) bad.push(`分镜头台本没写到第 ${miss.slice(0, 20).join('、')}${miss.length > 20 ? '…' : ''} 句（共 ${miss.length} 句没写；每个镜头写「第 N 句」或「第 N～M 句」）`);
+  }
+  if (bad.length) throw new Error(`${where} 不齐，补完再跑（格式见 references/流程/导演案头工作.md）：\n  ${bad.join('\n  ')}`);
+  console.log(`动画大纲齐全：四节都在${PJ.cfg.subs ? '，分镜头台本写到了每一句' : ''}`);
+}
+
 // ---------- 抽帧检查（直接从引擎出单帧 PNG，不用渲染整片） ----------
 async function checkFrames(times) {
   const dir = path.join(PJ.build, 'check');
@@ -420,12 +503,22 @@ async function checkFrames(times) {
   if (missing.length) console.log('缺失资源:', missing.join(', '));
   if (logs.length) console.log('页面警告:\n' + [...new Set(logs)].slice(0, 30).join('\n'));
   await browser.close(); srv.close();
+  const rules = docSection(QUALITY_DOC, '5 条要求');          // 看图的这一刻把要对照的各条摆在眼前，结论按部门写进本稿的检查记录
+  if (rules) console.log(`\n对照 references/规范/画面质量要求.md「5 条要求」：\n${rules}`);
+  const layout = docSection(LAYOUT_DOC, '5 条要求');
+  if (layout) console.log(`\n对照 references/规范/画面排版和素材检查.md「5 条要求」：\n${layout}`);
+  const lecture = isLecture() ? docSection(LECTURE_DOC, '5 条做法') : null;   // 讲解类再把表现方法摆在眼前，结论写进检查记录对应的行
+  if (lecture) console.log(`\n讲解类（开场核对 readAll 为 true），再对照 references/规范/讲解视频画面要求.md「5 条做法」：\n${lecture}`);
+  const record = fs.existsSync(RECORD_DOC) ? fs.readFileSync(RECORD_DOC, 'utf8').replace(/^﻿/, '').trim() : null;   // 怎么写、哪条写哪行，整份打印
+  if (record) console.log(`\n怎么写（references/流程/画面检查记录.md）：\n${record}`);
+  if (rules) console.log(`\n→ 按部门把这段的结论写进 ${ENG_DIR}/${PJ.draftName}/${CHECK_RECORD}（各部门审什么见 references/流程/部门分工.md「部门」），写完才算查过`);
 }
 
 // ---------- 改动预览图（菜单 12）：按用户意见改了画面后，把改动处的几帧拼成一张图放顶层，每帧上面写时间和说明，给用户看改对没有 ----------
 async function changePreview() {
-  const title = (await ask('标题（改了哪里，放进文件名，如 第59句）: ')).replace(/[\\/:*?"<>|\s]+/g, '');
+  const title = (await ask(`标题（改了哪里，放进文件名，如 第59句；出样张就输入 ${SAMPLE_TAG}）: `)).replace(/[\\/:*?"<>|\s]+/g, '');
   if (!title) throw new Error('要输入标题');
+  const sample = title === SAMPLE_TAG;                        // 样张：文件名不带「改动预览」，其余做法一样
   console.log('逐行输入时间点：秒数 + 空格 + 这一帧的说明（场景脚本里的时间），空行结束');
   const pts = [];
   for (let line; (line = await ask('时间点: '));) {
@@ -434,7 +527,7 @@ async function changePreview() {
     pts.push({ t: Number(m[1]), cap: m[2] });
   }
   if (!pts.length) throw new Error('没有输入时间点');
-  const out = path.join(WORK, `${PJ.draftName.replace(/文件$/, '')}${CHANGE_TAG}_${title}.png`);
+  const out = path.join(WORK, `${PJ.draftName.replace(/文件$/, '')}${sample ? SAMPLE_TAG : `${CHANGE_TAG}_${title}`}.png`);
   const had = fs.existsSync(out);
   const srv = await startServer();
   const { browser, page, logs } = await openPage(srv.address().port);
@@ -461,7 +554,7 @@ async function changePreview() {
     return sheet.toDataURL('image/png').slice(22);
   }, { pts, cols: CHANGE_COLS[PJ.cfg.orientation] });
   fs.writeFileSync(out, Buffer.from(b64, 'base64'));
-  console.log(`改动预览图（${pts.length} 帧）：${out}${had ? '（换掉了同名的旧图）' : ''}`);
+  console.log(`${sample ? '样张' : '改动预览图'}（${pts.length} 帧）：${out}${had ? '（换掉了同名的旧图）' : ''}`);
   const missing = await page.evaluate(() => window.getMissing());
   if (missing.length) console.log('缺失资源:', missing.join(', '));
   if (logs.length) console.log('页面警告:\n' + [...new Set(logs)].slice(0, 30).join('\n'));
@@ -626,6 +719,38 @@ async function previewVoice() {
   console.log(`已生成：${out}`);
 }
 
+// ---------- 片段预览（菜单 14）：定标段（流程/导演案头工作.md「分镜头台本」）做完，渲这一段 + 截这一段的配音 + 烧字幕，缩成预览尺寸出顶层 <第X稿>预览_<起>-<止>.mp4 给用户看；还没有配乐音效 ----------
+async function previewRange() {
+  const [a, b] = (await ask('起止秒(如 0,106.1): ')).split(',').map(Number);
+  if (!(a >= 0 && b > a)) throw new Error('起止秒要写成 起,止，止要大于起');
+  const v = await renderAll(a, b);                              // 本稿 中间文件/片段_<起>_<止>.mp4（无声）
+  const o = PJ.cfg.orientation, out = path.join(WORK, `${PJ.draftName.replace(/文件$/, '')}${SEG_PREVIEW_TAG}_${a}-${b}.mp4`);
+  const args = ['-v', 'error', '-stats', '-stats_period', '15', '-y', '-i', v];
+  if (PJ.cfg.voice) args.push('-ss', String(a), '-t', String(b - a), '-i', path.join(PJ.dir, PJ.cfg.voice), '-map', '0:v', '-map', '1:a');   // 配音只截这一段
+  const vf = [`scale=${PREVIEW_SIZE[o].join(':')}:flags=lanczos`];
+  if (PJ.cfg.subs) {                                            // 字幕整体前移到片段起点，烧进画面
+    const shifted = path.join(PJ.build, 'preview_shift.srt');
+    fs.writeFileSync(shifted, shiftSrt(fs.readFileSync(path.join(PJ.dir, PJ.cfg.subs), 'utf8'), a, b));
+    vf.push(subFilter(burnFile(shifted, PJ.build, 'preview_burn', o), o));
+  }
+  const r = spawnSync('ffmpeg', [...args, '-vf', vf.join(','), ...PREVIEW_X264, ...(PJ.cfg.voice ? [...AUDIO_STD, '-shortest'] : ['-an']), '-movflags', '+faststart', out], { stdio: 'inherit', cwd: PJ.build });
+  if (r.status !== 0) throw new Error(`${path.basename(out)} 合成失败，退出码 ${r.status}`);
+  console.log(`已生成：${out}（${(b - a).toFixed(1)} 秒，有配音字幕、没有配乐音效）`);
+}
+// 字幕整体前移 a 秒，只留 a～b 里的条（跨边界的截到边界），序号重排
+function shiftSrt(txt, a, b) {
+  const fmtT = (s) => { const ms = Math.max(0, Math.round(s * 1000)); const p = (n, w) => String(n).padStart(w, '0'); return `${p(Math.floor(ms / 3600000), 2)}:${p(Math.floor(ms / 60000) % 60, 2)}:${p(Math.floor(ms / 1000) % 60, 2)},${p(ms % 1000, 3)}`; };
+  const toS = (s) => { const m = s.match(/(\d+):(\d+):(\d+)[,.](\d+)/); return +m[1] * 3600 + +m[2] * 60 + +m[3] + +m[4] / 1000; };
+  let n = 0;
+  return txt.replace(/^﻿/, '').replace(/\r/g, '').trim().split(/\n\s*\n/).map(blk => {
+    const ls = blk.split('\n'), k = ls.findIndex(l => l.includes('-->'));
+    if (k < 0) return null;
+    const [s0, s1] = ls[k].split('-->').map(toS);
+    if (s1 <= a || s0 >= b) return null;
+    return [String(++n), `${fmtT(Math.max(s0, a) - a)} --> ${fmtT(Math.min(s1, b) - a)}`, ...ls.slice(k + 1)].join('\n');
+  }).filter(Boolean).join('\n\n') + '\n';
+}
+
 // ---------- 成片质检：流信息 + 时长核对 + 全屏图片出现前后抽帧 + 均匀抽帧，拼成 3x3 总览图 ----------
 async function qaFinal() {
   const srv = await startServer();
@@ -674,12 +799,13 @@ async function main() {
 9. 文稿转字幕（要念的文字稿或整篇 TXT 文稿；有超 30 字的先只在顶层出清单；没有或用户明确不改，才出 工程文件/ 初版 SRT，导入剪映配音、对轴用）
 11. 配音字幕预览（只有 B 现成配音：对齐后用 工程文件/ 里对齐好的配音和字幕，在顶层出 ${PREVIEW_FILE} 给用户看；A1、A2 在剪映草稿里看）
 0. 初始化项目（配音 + SRT 放好后 → 生成配置和空场景文件；无配音项目直接初始化；已有稿就复制成下一稿）
-1. 渲染全片（并行，中断后可续渲）
+1. 渲染全片（并行，中断后可续渲；先查本稿 ${CHECK_RECORD} 盖住全片、每段都写了，不齐不渲）
 2. 渲染片段（输入起止秒）
-3. 抽帧检查（输入时间点）
-12. 改动预览图（按用户意见改了画面后：输入标题和改动处的时间点，拼成一张图放顶层 第X稿${CHANGE_TAG}_<标题>.png 给用户看）
+14. 片段预览（输入起止秒：渲这一段 + 截这一段的配音、烧字幕，出顶层 第X稿${SEG_PREVIEW_TAG}_<起>-<止>.mp4 给用户看；定标段做完用，没有配乐音效）
+3. 抽帧检查（输入时间点；抽完打印画面质量要求、画面排版和素材检查各 5 条，讲解类再打印讲解视频画面要求的 5 条做法，这段的结论按部门写进本稿 ${CHECK_RECORD}）
+12. 改动预览图（按用户意见改了画面后：输入标题和改动处的时间点，拼成一张图放顶层 第X稿${CHANGE_TAG}_<标题>.png 给用户看；标题输入 ${SAMPLE_TAG} 就出 第X稿${SAMPLE_TAG}.png）
 4. 导出音效事件表
-5. 出片（横竖版都是 5 分钟以内 1080P、超过 720P：无字幕版；有字幕的项目同时出 _字幕 版）
+5. 出片（横竖版都是 5 分钟以内 1080P、超过 720P：无字幕版；有字幕的项目同时出 _字幕 版；先查本稿 ${CHECK_RECORD}，不齐不出）
 6. 启动预览服务器
 7. 成片质检
 8. 抽取实机片段帧（project.json 的 clips）
@@ -690,13 +816,14 @@ async function main() {
   else if (ch === '9') await txtToSrt();
   else if (ch === '11') await previewVoice();
   else if (ch === '0') { await initProject(); }
-  else if (['1', '2', '3', '4', '5', '6', '7', '8', '12', '13'].includes(ch)) {
+  else if (['1', '2', '3', '4', '5', '6', '7', '8', '12', '13', '14'].includes(ch)) {
     loadProject();
-    if (ch === '1') await renderAll();
+    if (ch === '1') { checkOutline(); checkRecord(); await renderAll(); }
     else if (ch === '2') { const [a, b] = (await ask('起止秒(如 0,30): ')).split(',').map(Number); await renderAll(a, b); }
+    else if (ch === '14') await previewRange();
     else if (ch === '3') { const ts = (await ask('时间点(场景脚本里的时间，逗号分隔): ')).split(',').map(Number).filter(v => !isNaN(v)); await checkFrames(ts); }
     else if (ch === '4') await exportSfx();
-    else if (ch === '5') exportFinal();
+    else if (ch === '5') { checkOutline(); checkRecord(); exportFinal(); }
     else if (ch === '6') {
       await startServer(8765);
       console.log(`预览地址: http://127.0.0.1:8765/  （项目：${PJ.name}）\n【预览已启动】会一直开着，看完马上关掉（Ctrl+C 或结束这个进程）`);
