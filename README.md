@@ -1,6 +1,6 @@
 <div align="center">
 
-# LongVideo · 专做口播、教程类的长视频SKILL 更新日期：1201
+# LongVideo · 专注口播教程、获客的长视频SKILL 更新日期：1201
 
 [![Version](https://img.shields.io/badge/version-1.7-2563EB.svg?style=flat-square)](VERSION)
 [![License](https://img.shields.io/badge/license-All%20Rights%20Reserved-16A34A.svg?style=flat-square)](LICENSE)
@@ -13,7 +13,7 @@
 </tr></table>
 
 <br>
-LongVideo · 专做口播、教程类的长视频SKILL<br>
+LongVideo · 专注口播教程、获客的长视频SKILL<br>
 <br>
 不套任何模版，不做同质化视频<br>
 每一次AI制作视频，都根据你的文稿主题，重新思考<br>
