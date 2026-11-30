@@ -5,12 +5,9 @@
 ### 我制作的成品长视频示例
 
 <table><tr>
-<td width="50%"><img src="assets/showcase/0926-opening-v2.gif" alt="SKILL：LongVideo制作的成品长视频示例" width="100%" /><br/>一个外行人用AI做小游戏</td>
+<td width="50%" align="center"><img src="assets/showcase/0926-opening-v2.gif" alt="SKILL：LongVideo制作的成品长视频示例：一个外行人用AI做小游戏" width="100%" /><br/><b>一个外行人用AI做小游戏</b><br/>播放67万；2.1万多点赞；2.1万多收藏；5100多转发<br/><a href="https://www.douyin.com/video/7689842892655209125">看完整版</a></td>
+<td width="50%" align="center"><img src="assets/showcase/1104-opening.gif" alt="SKILL：LongVideo制作的成品长视频示例：用AI自动发外链的SEO SKILL" width="100%" /><br/><b>用AI自动发外链的SEO SKILL</b><br/>播放12万；2900多点赞；3600多收藏；1000多转发<br/><a href="https://www.douyin.com/video/7704592339959912889">看完整版</a></td>
 </tr></table>
-
-### 播放27万；8000多点赞；8300多收藏
-
-### 长视频的完整版 [《一个外行人用AI做小游戏》](https://www.douyin.com/video/7689842892655209125)
 
 <br>
 LongVideo · 专做口播、教程类的长视频SKILL<br>
