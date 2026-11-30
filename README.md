@@ -1,6 +1,6 @@
 <div align="center">
 
-# LongVideo · 专做口播、教程类的长视频SKILL
+# LongVideo · 专做口播、教程类的长视频SKILL 更新日期：1201
 
 [![Version](https://img.shields.io/badge/version-1.7-2563EB.svg?style=flat-square)](VERSION)
 [![License](https://img.shields.io/badge/license-All%20Rights%20Reserved-16A34A.svg?style=flat-square)](LICENSE)
@@ -28,7 +28,8 @@ git clone https://github.com/chenchaoge/longvideo.git ~/.claude/skills/longvideo
 
 <br>
 
-**最近主要更新：**
+### 最近主要更新
+
 1. 做动画按 10 个部门分工：编剧、导演、美术、素材、镜头、动效、特效、剪辑、声音、出片
 2. 新增影片形式清单和画面手法、声音手法清单：每条视频自己选、逐条取舍，不套模板
 3. 所有视频有画面质量的最低标准，做完逐条对照排版和素材检查清单
