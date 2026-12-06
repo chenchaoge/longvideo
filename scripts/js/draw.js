@@ -56,7 +56,10 @@ function txt(g, str, x, y, o = {}) {
   const color = o.color || '#fff';
   setFont(g, size, weight, fam);
   g.textBaseline = 'middle'; g.textAlign = 'left';
-  let gi = 0;
+  let gi = 0, seen = 0;
+  const M = window.MEASURE;                                  // 量尺（render.mjs 菜单 3）：记下这段字在画面上实际多高（字号 × 当前变换的缩放），画完有可见的字才登记
+  const mt = M ? g.getTransform() : null;
+  const msc = mt ? Math.sqrt(Math.abs(mt.a * mt.d - mt.b * mt.c)) : 1;
   for (let li = 0; li < n; li++) {
     const ln = L.lines[li];
     const lx = o.align === 'left' ? x : o.align === 'right' ? x - ln.w : x - ln.w / 2;
@@ -67,6 +70,7 @@ function txt(g, str, x, y, o = {}) {
       if (m === null) continue;
       const a = m.a ?? 1, s = m.s ?? 1, rot = m.r || 0;
       if (a <= 0) continue;
+      if (M && baseA * a > 0.05) seen++;
       const col = m.color || (q.k === 1 ? (o.hl || color) : q.k === 2 ? (o.hl2 || color) : color);
       const cx = lx + q.x + (m.dx || 0), cy = ly + (m.dy || 0);
       g.globalAlpha = baseA * a;
@@ -81,6 +85,10 @@ function txt(g, str, x, y, o = {}) {
     }
   }
   g.globalAlpha = baseA;
+  if (M && seen) {
+    const p = mt.transformPoint(new DOMPoint(x, y));
+    M.push({ kind: 'txt', text: str.replace(/[{}\[\]\n]/g, '').slice(0, 14), size, px: +(size * msc).toFixed(1), x: Math.round(p.x), y: Math.round(p.y), n: seen });
+  }
   return L;
 }
 

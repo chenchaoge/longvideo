@@ -94,6 +94,11 @@ function drawView(g, im, v, box, o = {}) {
   const [bx, by, bw, bh] = box, sc = bw / v[2];
   const p = (sx, sy) => [bx + (sx - v[0]) * sc, by + (sy - v[1]) * sc];
   if (!im) return { box, sc, p };
+  if (window.MEASURE) {                                  // 量尺（render.mjs 菜单 3）：这处素材推近到几倍、取的是源图哪一块；源图字高 × 倍数就是屏幕上的字高
+    const mt = g.getTransform(), msc = Math.sqrt(Math.abs(mt.a * mt.d - mt.b * mt.c));
+    const key = Object.keys(IMG).find(k => IMG[k] === im) || '实机帧';
+    window.MEASURE.push({ kind: 'view', key, sc: +(sc * msc).toFixed(2), v: v.map(Math.round), box: box.map(Math.round) });
+  }
   g.save();
   if (o.r) { rr(g, bx, by, bw, bh, o.r); g.clip(); } else { g.beginPath(); g.rect(bx, by, bw, bh); g.clip(); }
   g.imageSmoothingQuality = 'high';

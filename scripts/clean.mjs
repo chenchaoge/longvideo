@@ -16,7 +16,7 @@ const DRAFT_RE = /^第[一二三四五六七八九十]+稿文件$/;           //
 const END_MARK = '【结束】', ERR_MARK = '【出错】';                 // 程序最后一行打印其中一个，调用方只认这两个判断跑完没有
 const TOP_N = 10;                                             // 统计时列出最大的几个文件
 // 认得出的工具生成文件（都在 中间文件/ 顶层），名字和 render.mjs、make_audio.py 里的一致
-const KNOWN_DIRS = ['chunks', 'check', 'qa', 'clips'];         // render.mjs：分段视频、抽帧检查、质检图、实机片段帧（整个文件夹都是工具生成的）
+const KNOWN_DIRS = ['chunks', 'check', 'qa', 'clips', 'seam'];   // render.mjs：分段视频、抽帧检查、质检图、实机片段帧、接缝筛查（整个文件夹都是工具生成的）
 const KNOWN_FILES = ['video_noaudio.mp4', 'burn.srt', 'burn.ass', 'sfx_events.json', 'samples.json',   // render.mjs：无声画面、烧字幕用的字幕、音效和采样事件表
   'voice.wav', 'music.wav', 'music_mixed.wav', 'sfx.wav', 'samples.wav', 'mix_raw.wav', 'mix.wav', 'sfx_scale.npy'];   // make_audio.py：各条音轨、混进成片的配乐轨、混音
 const KNOWN_RE = [/^片段_[\d.]+_[\d.]+\.mp4$/];                // render.mjs 菜单 2 渲染的片段

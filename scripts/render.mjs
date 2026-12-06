@@ -1,4 +1,4 @@
-// ================= 动画工具（菜单启动）：文本转 UTF-8 / 文稿转字幕 / 配音字幕预览 / 初始化项目 / 并行渲染 / 抽帧检查 / 改动预览图 / 导出音效表 / 出片 / 预览 / 成片质检 / 出封面 =================
+// ================= 动画工具（菜单启动）：文本转 UTF-8 / 文稿转字幕 / 配音字幕预览 / 初始化项目 / 并行渲染 / 抽帧检查（带量尺）/ 接缝筛查 / 改动预览图 / 导出音效表 / 出片 / 预览 / 成片质检 / 出封面 =================
 // 作者：陈朝歌chen（GitHub chenchaoge）
 // 在用户工作目录里运行（cd 过去再 node <本脚本>）：工作目录 = 一条视频，用户只准备 文稿（任何格式）和素材；
 // 要给用户看的（超长字幕清单、配音字幕预览、样张、片段预览、改动预览图、成片、封面）放工作目录顶层，其余都放 工程文件/：各稿通用的（开场核对、进度记录、初版 SRT、剪映导出的配音和 SRT）放 工程文件/ 下，随稿变化的（动画大纲、画面检查.md、project.json、AI 写的字幕、场景脚本/、中间文件/）放 工程文件/第N稿文件/
@@ -62,6 +62,15 @@ const COVER_DIR = '封面制作', COVER_RE = /^封面_(\d+)\.js$/;     // 封面
 const COVER_MAX = 2 * 1024 * 1024;                            // 封面上限 2MB（YouTube 的限制，三个平台都按它）
 const COVER_Q = [0.92, 0.87, 0.82, 0.77, 0.72];               // 封面 JPG 质量，超过上限就往下降一档
 const QA_SPOTS = 9;                                           // 质检时全片均匀抽帧张数
+const STAMP_VER = 'lv-2f9c7a-1218';                           // 渲染指纹的版本号：改了它所有已渲分段作废重渲（引擎画法变了但文件没变时用）
+const TEXT_MIN_PX = 36;                                       // 菜单 3 量尺：要观众读的字在画面上的最低字高（规范/画面质量要求.md「素材」看得清的标准），低于它的列出来
+const SEAM_DIR = 'seam';                                      // 菜单 15 接缝筛查的输出目录（中间文件/seam/，名字要和 clean.mjs 一致）
+const SEAM_STEP = 0.2;                                        // 接缝筛查每隔几秒看 1 帧（规范/画面排版和素材检查.md「切换」：切换点前后每 0.2 秒 1 帧）
+const SEAM_JUMP = 28;                                         // 相邻两帧的平均亮度差（0～255）超过它算画面突跳
+const SEAM_NEAR = 0.45;                                       // 突跳离场景或元素的起止点不到这么多秒算计划内的切换，其余算场景内的突跳
+const SEAM_DARK = 8, SEAM_FLAT = 3;                           // 平均亮度低于 SEAM_DARK 算黑场；亮度起伏（标准差）低于 SEAM_FLAT 算空屏（只有底色）
+const SEAM_STILL = 5, SEAM_MOVE = 0.6;                        // 画面连续 SEAM_STILL 秒帧差都低于 SEAM_MOVE（几乎没动）就列出来
+const SEAM_ROWS = 8;                                          // 接缝总览图：每处可疑一行 5 帧，一张图最多几行
 const IMG_EXT = ['.png', '.jpg', '.jpeg', '.bmp', '.webp', '.gif'];
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml',
   '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.bmp': 'image/bmp', '.webp': 'image/webp', '.gif': 'image/gif',
@@ -344,7 +353,7 @@ async function encodeRange(page, f0, f1, file, tag) {
 
 // 渲染版本指纹：引擎、项目配置、场景脚本、字幕、图片、第三方库、场景自己读的文件、实机片段任一变了，旧分段作废重渲（防止续渲把旧版画面拼进来）
 function renderStamp() {
-  const h = crypto.createHash('sha1');
+  const h = crypto.createHash('sha1').update(STAMP_VER);
   const eat = (f) => { if (fs.existsSync(f)) h.update(f).update(fs.readFileSync(f)); };
   const jsIn = (d) => fs.existsSync(d) ? fs.readdirSync(d).filter(n => n.endsWith('.js')).sort().map(n => path.join(d, n)) : [];
   const subs = PJ.cfg.subs ? [path.join(PJ.dir, PJ.cfg.subs)] : [];   // 场景按字幕时间 c(i) 排，字幕改了画面也要重渲
@@ -493,10 +502,15 @@ async function checkFrames(times) {
   const { browser, page, logs } = await openPage(srv.address().port);
   const t0 = Date.now();
   for (const t of times) {
-    const b64 = await page.evaluate(tt => window.framePNG(tt), t);
+    const r = await page.evaluate(async (tt) => {              // 画这一帧顺便量尺（旧版引擎快照没有 measureFrame，只抽帧）
+      if (typeof window.measureFrame !== 'function') return { b64: await window.framePNG(tt), m: null };
+      const m = await window.measureFrame(tt);
+      return { b64: document.querySelector('canvas').toDataURL('image/png').slice(22), m };
+    }, t);
     const f = path.join(dir, `f_${t.toFixed(2).padStart(7, '0')}.png`);
-    fs.writeFileSync(f, Buffer.from(b64, 'base64'));
+    fs.writeFileSync(f, Buffer.from(r.b64, 'base64'));
     console.log(f);
+    if (r.m) printMeasure(r.m);
   }
   console.log(`抽帧 ${times.length} 张，耗时 ${Date.now() - t0} ms`);
   const missing = await page.evaluate(() => window.getMissing());
@@ -512,6 +526,155 @@ async function checkFrames(times) {
   const record = fs.existsSync(RECORD_DOC) ? fs.readFileSync(RECORD_DOC, 'utf8').replace(/^﻿/, '').trim() : null;   // 怎么写、哪条写哪行，整份打印
   if (record) console.log(`\n怎么写（references/流程/画面检查记录.md）：\n${record}`);
   if (rules) console.log(`\n→ 按部门把这段的结论写进 ${ENG_DIR}/${PJ.draftName}/${CHECK_RECORD}（各部门审什么见 references/流程/部门分工.md「部门」），写完才算查过`);
+}
+
+// 量尺（菜单 3 每帧附带）：引擎画这一帧时登记的每段字实际多高（draw.js 的 txt）、每处素材推近了几倍（clip.js 的 drawView），字高不够的和素材的倍数列出来；只报告，是不是要观众读的字由人定
+function printMeasure(m) {
+  const txts = m.filter(x => x.kind === 'txt'), views = m.filter(x => x.kind === 'view');
+  const small = txts.filter(x => x.px < TEXT_MIN_PX);
+  const lines = small.map(x => `    字高 ${x.px} 像素（不到 ${TEXT_MIN_PX}）：「${x.text}」在 (${x.x}, ${x.y})`);
+  for (const v of views) lines.push(`    素材 ${v.key} 推近 ${v.sc} 倍：取源图 [${v.v.join(', ')}] 画到 [${v.box.join(', ')}]；源图里的字要 ${Math.ceil(TEXT_MIN_PX / v.sc)} 像素高以上，在画面上才够 ${TEXT_MIN_PX}`);
+  console.log(`  量尺：自己画的字 ${txts.length} 处${small.length ? `，${small.length} 处不到 ${TEXT_MIN_PX} 像素高（要观众读的才算问题）` : txts.length ? '，都够高' : ''}；素材取景 ${views.length} 处${lines.length ? '\n' + lines.join('\n') : ''}`);
+}
+
+// ---------- 接缝筛查（菜单 15）：一段里每 0.2 秒看 1 帧，相邻帧比亮度差，筛出黑场、空屏、场景内的突跳、长时间不动，场景起止点再逐帧看 3 帧；可疑处前后帧拼成总览图放 中间文件/seam/，只报告不改 ----------
+// 替人一帧帧翻（规范/画面排版和素材检查.md「切换」「视频素材」说的 0.2 秒一帧）：切换点多的段先跑它，再按总览图去看可疑处；计划内的切换（场景、元素的起止点附近）只数、只列，顺便给导演案头数切换点用
+async function seamCheck() {
+  const inp = await ask(`起止秒（场景脚本里的时间，如 0,106.1；回车=全片 0,${PJ.cfg.duration}）: `);
+  const [a, b] = inp ? inp.split(',').map(Number) : [0, PJ.cfg.duration];
+  if (!(a >= 0 && b > a)) throw new Error('起止秒要写成 起,止，止要大于起');
+  const dir = path.join(PJ.build, SEAM_DIR);
+  fs.mkdirSync(dir, { recursive: true });
+  for (const f of fs.readdirSync(dir)) if (/\.(png|txt)$/.test(f)) fs.unlinkSync(path.join(dir, f));   // 上次的结果清掉，免得新旧混着看
+  const srv = await startServer();
+  const { browser, page, logs } = await openPage(srv.address().port);
+  const old = !await page.evaluate(() => typeof window.getBounds === 'function');   // 旧版引擎快照没有这个接口：照样筛，只是分不出计划内的切换
+  const bounds = old ? { scenes: [], els: [], cuts: [] } : await page.evaluate(() => window.getBounds());
+  const near = (t, list) => list.some(([x, y]) => Math.abs(t - x) < SEAM_NEAR || Math.abs(t - y) < SEAM_NEAR);
+  const inCut = (t) => bounds.cuts.some(([x, y]) => t > x && t < y);
+  const tMax = PJ.cfg.duration - 1 / FPS;
+  const sig = (t) => page.evaluate(async (tt) => {            // 画这一帧，缩成 96 像素宽的小图算亮度：平均、起伏（标准差）、和上一帧的平均差
+    if (window.renderOnly) await window.renderOnly(tt); else await window.framePNG(tt);
+    const cv = document.querySelector('canvas'), sw = 96, sh = Math.round(sw * cv.height / cv.width);
+    const c = window.__seam || (window.__seam = document.createElement('canvas'));
+    c.width = sw; c.height = sh;
+    const g = c.getContext('2d', { willReadFrequently: true });
+    g.drawImage(cv, 0, 0, sw, sh);
+    const d = g.getImageData(0, 0, sw, sh).data, n = sw * sh, lum = new Float32Array(n);
+    let sum = 0;
+    for (let i = 0; i < n; i++) { lum[i] = 0.299 * d[i * 4] + 0.587 * d[i * 4 + 1] + 0.114 * d[i * 4 + 2]; sum += lum[i]; }
+    const mean = sum / n;
+    let v = 0;
+    for (let i = 0; i < n; i++) v += (lum[i] - mean) ** 2;
+    const prev = window.__seamPrev;
+    let diff = null;
+    if (prev) { let s = 0; for (let i = 0; i < n; i++) s += Math.abs(lum[i] - prev[i]); diff = s / n; }
+    window.__seamPrev = lum;
+    return { mean, sd: Math.sqrt(v / n), diff };
+  }, t);
+  const resetPrev = () => page.evaluate(() => { window.__seamPrev = null; });
+  const ts = Array.from({ length: Math.floor((b - a) / SEAM_STEP + 1e-6) + 1 }, (_, k) => +(a + k * SEAM_STEP).toFixed(3)).filter(t => t <= tMax);
+  console.log(`${a}～${b} 秒，每 ${SEAM_STEP} 秒看 1 帧，共 ${ts.length} 帧…`);
+  const t0 = Date.now();
+  const S = [];                                               // 每个采样点 {t, prevT 上一个比过的点, mean, sd, diff}
+  await resetPrev();
+  let lastT = null;
+  for (const [i, t] of ts.entries()) {
+    if (inCut(t)) { await resetPrev(); lastT = null; continue; }   // 剪掉的段不看，两边的帧也不比（成片里本来就是一刀）
+    S.push({ t, prevT: lastT, ...(await sig(t)) });
+    lastT = t;
+    if (i && i % 500 === 0) console.log(`  ${i}/${ts.length} 帧，${((Date.now() - t0) / 1000).toFixed(0)} 秒`);
+  }
+  const dark = (s) => s.mean < SEAM_DARK, flat = (s) => s.sd < SEAM_FLAT;
+  const findings = [];                                        // {kind, t0, t1, ...}
+  let run = null;                                             // 黑场 / 空屏：连着的并成一段
+  const endRun = () => { if (run) findings.push(run); run = null; };
+  for (const s of S) {
+    const k = dark(s) ? '黑场' : flat(s) ? '空屏' : null;
+    if (k && run && run.kind === k && s.prevT === run.t1) run.t1 = s.t;
+    else { endRun(); if (k) run = { kind: k, t0: s.t, t1: s.t }; }
+  }
+  endRun();
+  const switches = [];                                        // 计划内的切换（换场、元素进出）：只数、只列
+  for (const s of S) {
+    if (s.diff === null || s.diff < SEAM_JUMP) continue;
+    const where = near(s.t, bounds.scenes) || near(s.prevT, bounds.scenes) ? '换场' : near(s.t, bounds.els) || near(s.prevT, bounds.els) ? '元素进出' : null;
+    if (where) switches.push({ t: s.t, diff: s.diff, where });
+    else findings.push({ kind: '突跳', t0: s.prevT, t1: s.t, diff: s.diff });
+  }
+  let st = null;                                              // 长时间不动（黑场、空屏那种不动已经单独列了，不重复算）
+  const endStill = () => { if (st && st.t1 - st.t0 >= SEAM_STILL) findings.push({ kind: '不动', t0: st.t0, t1: st.t1 }); st = null; };
+  for (const s of S) {
+    const quiet = s.diff !== null && s.diff < SEAM_MOVE && !dark(s) && !flat(s);
+    if (quiet && st && s.prevT === st.t1) st.t1 = s.t;
+    else { endStill(); if (quiet) st = { t0: s.prevT, t1: s.t }; }
+  }
+  endStill();
+  // 场景起止点逐帧看 3 帧（前一帧、这一帧、后一帧）：两个场景之间差一帧没盖住，就是一帧黑场，0.2 秒一帧抽不到
+  const edges = [...new Set(bounds.scenes.flat().map(t => +t.toFixed(3)))].filter(t => t > a && t < b).sort((x, y) => x - y);
+  for (const tb of edges) {
+    const bad = [];
+    for (const t of [tb - 1 / FPS, tb, tb + 1 / FPS]) {
+      if (t < 0 || t > tMax || inCut(t)) continue;
+      const r = await sig(t);
+      if (dark(r) || flat(r)) bad.push({ t, kind: dark(r) ? '黑场' : '空屏' });
+    }
+    if (bad.length && !findings.some(f => (f.kind === '黑场' || f.kind === '空屏') && tb >= f.t0 - SEAM_STEP && tb <= f.t1 + SEAM_STEP))   // 已经在一段黑场、空屏里的不重复列
+      findings.push({ kind: '边界' + bad[0].kind, t0: bad[0].t, t1: bad.at(-1).t, tb, frames: bad.length });
+  }
+  findings.sort((x, y) => x.t0 - y.t0);
+  const fr = 1 / FPS, cl = (t) => Math.min(Math.max(0, t), tMax);
+  const rows = findings.map((f, i) => {                      // 每处可疑一行 5 帧：突跳是跳前 3 帧、跳后 2 帧；边界黑场逐帧；一段黑场、空屏、不动看起止和中间
+    const ts5 = f.kind === '突跳' ? [f.t0 - 2 * SEAM_STEP, f.t0 - SEAM_STEP, f.t0, f.t1, f.t1 + SEAM_STEP]
+      : f.kind.startsWith('边界') ? [f.tb - 2 * fr, f.tb - fr, f.tb, f.tb + fr, f.tb + 2 * fr]
+        : [f.t0 - SEAM_STEP, f.t0, (f.t0 + f.t1) / 2, f.t1, f.t1 + SEAM_STEP];
+    const cap = f.kind === '突跳' ? `突跳 ${f.t0.toFixed(1)}→${f.t1.toFixed(1)} 秒（亮度差 ${f.diff.toFixed(0)}）`
+      : f.kind.startsWith('边界') ? `场景边界 ${f.tb.toFixed(3)} 秒附近有 ${f.frames} 帧${f.kind.slice(2)}`
+        : f.kind === '不动' ? `${(f.t1 - f.t0).toFixed(1)} 秒没动 ${f.t0.toFixed(1)}～${f.t1.toFixed(1)} 秒`
+          : `${f.kind} ${f.t0.toFixed(1)}～${f.t1.toFixed(1)} 秒`;
+    f.cap = cap; f.sheet = `接缝_${String(Math.floor(i / SEAM_ROWS) + 1).padStart(2, '0')}.png`; f.row = i % SEAM_ROWS + 1;
+    return { cap: `${i + 1}. ${cap}`, ts: ts5.map(cl) };
+  });
+  for (let k = 0; k < rows.length; k += SEAM_ROWS) {
+    const b64 = await page.evaluate(async ({ rows }) => {
+      const cv = document.querySelector('canvas'), CAP = 44, fw = Math.round(cv.width / 4), fh = Math.round(cv.height / 4);
+      const sheet = document.createElement('canvas');
+      sheet.width = fw * 5; sheet.height = (fh + CAP) * rows.length;
+      const g = sheet.getContext('2d');
+      g.fillStyle = '#151515'; g.fillRect(0, 0, sheet.width, sheet.height);
+      await document.fonts.load('bold 24px "Noto Sans SC"');
+      g.textBaseline = 'middle';
+      for (const [ri, r] of rows.entries()) {
+        const y = ri * (fh + CAP);
+        g.fillStyle = '#ffd23f'; g.font = 'bold 24px "Noto Sans SC"'; g.textAlign = 'left';
+        g.fillText(r.cap, 8, y + CAP / 2);
+        for (const [i, t] of r.ts.entries()) {
+          if (window.renderOnly) await window.renderOnly(t); else await window.framePNG(t);
+          const x = i * fw;
+          g.drawImage(cv, x, y + CAP, fw, fh);
+          g.fillStyle = 'rgba(0,0,0,0.65)'; g.fillRect(x + 4, y + CAP + fh - 30, 96, 26);   // 每帧左下角写时间
+          g.fillStyle = '#fff'; g.font = 'bold 20px "Noto Sans SC"'; g.textAlign = 'left';
+          g.fillText(t.toFixed(2), x + 10, y + CAP + fh - 17);
+          g.strokeStyle = '#000'; g.lineWidth = 3; g.strokeRect(x, y + CAP, fw, fh);
+        }
+      }
+      return sheet.toDataURL('image/png').slice(22);
+    }, { rows: rows.slice(k, k + SEAM_ROWS) });
+    fs.writeFileSync(path.join(dir, findings[k].sheet), Buffer.from(b64, 'base64'));
+  }
+  const missing = await page.evaluate(() => window.getMissing());
+  await browser.close(); srv.close();
+  const byWhere = (w) => switches.filter(s => s.where === w).length;
+  const lines = [`接缝筛查 ${a}～${b} 秒（每 ${SEAM_STEP} 秒 1 帧，看了 ${S.length} 帧，场景边界 ${edges.length} 处各逐帧看了 3 帧${old ? '；旧版引擎分不出计划内的切换，突跳里含换场' : ''}）`,
+    `计划内的切换 ${switches.length} 处（换场 ${byWhere('换场')}、元素进出 ${byWhere('元素进出')}）：${switches.map(s => s.t.toFixed(1)).join('、') || '无'}`,
+    `要看的可疑处 ${findings.length} 处${findings.length ? `，总览图在 ${path.join(dir, '接缝_*.png')}：` : ''}`,
+    ...findings.map((f, i) => `  ${i + 1}. ${f.cap}  → ${f.sheet} 第 ${f.row} 行`),
+    `判断标准：黑场=平均亮度<${SEAM_DARK}，空屏=亮度起伏<${SEAM_FLAT}，突跳=相邻帧亮度差>${SEAM_JUMP} 且不在场景、元素起止点 ${SEAM_NEAR} 秒内，不动=连续 ${SEAM_STILL} 秒帧差<${SEAM_MOVE}；只是筛出来给人看，是不是问题要看图定`];
+  if (missing.length) lines.push(`缺失资源: ${missing.join(', ')}`);
+  fs.writeFileSync(path.join(dir, '接缝筛查.txt'), lines.join('\n') + '\n');
+  console.log(lines.join('\n'));
+  console.log(`结果已写 ${path.join(dir, '接缝筛查.txt')}  用时 ${((Date.now() - t0) / 60000).toFixed(1)} 分钟`);
+  if (logs.length) console.log('页面警告:\n' + [...new Set(logs)].slice(0, 30).join('\n'));
 }
 
 // ---------- 改动预览图（菜单 12）：按用户意见改了画面后，把改动处的几帧拼成一张图放顶层，每帧上面写时间和说明，给用户看改对没有 ----------
@@ -802,7 +965,8 @@ async function main() {
 1. 渲染全片（并行，中断后可续渲；先查本稿 ${CHECK_RECORD} 盖住全片、每段都写了，不齐不渲）
 2. 渲染片段（输入起止秒）
 14. 片段预览（输入起止秒：渲这一段 + 截这一段的配音、烧字幕，出顶层 第X稿${SEG_PREVIEW_TAG}_<起>-<止>.mp4 给用户看；定标段做完用，没有配乐音效）
-3. 抽帧检查（输入时间点；抽完打印画面质量要求、画面排版和素材检查各 5 条，讲解类再打印讲解视频画面要求的 5 条做法，这段的结论按部门写进本稿 ${CHECK_RECORD}）
+3. 抽帧检查（输入时间点；每帧附量尺：自己画的字不到 ${TEXT_MIN_PX} 像素高的、素材推近的倍数；抽完打印画面质量要求、画面排版和素材检查各 5 条，讲解类再打印讲解视频画面要求的 5 条做法，这段的结论按部门写进本稿 ${CHECK_RECORD}）
+15. 接缝筛查（输入起止秒，回车=全片：每 ${SEAM_STEP} 秒看 1 帧，筛黑场、空屏、场景内的突跳、长时间不动，场景边界再逐帧看；可疑处前后帧拼成总览图放本稿 ${BUILD_DIR}/${SEAM_DIR}/，另写 接缝筛查.txt；只报告不改）
 12. 改动预览图（按用户意见改了画面后：输入标题和改动处的时间点，拼成一张图放顶层 第X稿${CHANGE_TAG}_<标题>.png 给用户看；标题输入 ${SAMPLE_TAG} 就出 第X稿${SAMPLE_TAG}.png）
 4. 导出音效事件表
 5. 出片（横竖版都是 5 分钟以内 1080P、超过 720P：无字幕版；有字幕的项目同时出 _字幕 版；先查本稿 ${CHECK_RECORD}，不齐不出）
@@ -816,11 +980,12 @@ async function main() {
   else if (ch === '9') await txtToSrt();
   else if (ch === '11') await previewVoice();
   else if (ch === '0') { await initProject(); }
-  else if (['1', '2', '3', '4', '5', '6', '7', '8', '12', '13', '14'].includes(ch)) {
+  else if (['1', '2', '3', '4', '5', '6', '7', '8', '12', '13', '14', '15'].includes(ch)) {
     loadProject();
     if (ch === '1') { checkOutline(); checkRecord(); await renderAll(); }
     else if (ch === '2') { const [a, b] = (await ask('起止秒(如 0,30): ')).split(',').map(Number); await renderAll(a, b); }
     else if (ch === '14') await previewRange();
+    else if (ch === '15') await seamCheck();
     else if (ch === '3') { const ts = (await ask('时间点(场景脚本里的时间，逗号分隔): ')).split(',').map(Number).filter(v => !isNaN(v)); await checkFrames(ts); }
     else if (ch === '4') await exportSfx();
     else if (ch === '5') { checkOutline(); checkRecord(); exportFinal(); }

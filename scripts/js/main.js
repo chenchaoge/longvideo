@@ -78,6 +78,14 @@ async function boot() {
   // 先把这一帧要用的实机帧加载好再画（没有实机片段时立即返回）；f 是成片帧号
   window.frameJPEG = async (f, qq = 0.93) => { const t = scriptTime(f / FPS); await prepareFrame(t); renderAt(t); return cv.toDataURL('image/jpeg', qq).slice(23); };
   window.framePNG = async (t) => { await prepareFrame(t); renderAt(t); return cv.toDataURL('image/png').slice(22); };   // 抽帧检查：t 按脚本时间
+  window.renderOnly = async (t) => { await prepareFrame(t); renderAt(t); };   // 只画到画布上不导出（接缝筛查在页面里直接读像素）
+  window.measureFrame = async (t) => {                                        // 量尺：画这一帧时记下每段字的实际像素高、每处素材推近的倍数（draw.js 的 txt、clip.js 的 drawView 登记）
+    window.MEASURE = [];
+    await prepareFrame(t); renderAt(t);
+    const m = window.MEASURE; window.MEASURE = null;
+    return m;
+  };
+  window.getBounds = () => ({ scenes: SCENES.map(s => [s.t0, s.t1]), els: [...SCENES.flatMap(s => s.els), ...OVER].map(e => [e.t0, e.t1]), cuts: CUTS });   // 接缝筛查：场景、元素的起止（脚本时间），用来分辨突跳是不是计划内的切换
   window.getSfx = () => SFX;                                                   // 音效、采样、闪避都按脚本时间导出
   window.getSamples = () => ({ samples: SAMPLES, ducks: DUCKS, cuts: CUTS });
   window.getClipSeconds = () => clipSeconds(CUTS);
