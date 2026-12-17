@@ -16,11 +16,12 @@ sys.dont_write_bytecode = True
 WORK = os.getcwd()                                            # 用户工作目录（运行时所在目录）
 ENG = os.path.join(WORK, '工程文件')                            # 与 render.mjs 的 ENG_DIR 一致
 CHECK_FILE = os.path.join(ENG, '开场核对.json')                 # 开场核对结果：要念的稿（voiceScript，没有就用文稿 script）、横竖版
-DRAFT_TAG = '_初版'                                            # 初版 SRT 后缀（与 render.mjs 一致）
+NONE = 'NONE'                                                 # 开场核对里「真的没有」的写法（与 opening_check.mjs 一致）
+DRAFT_TAG = '_初版'                                          # 初版 SRT 后缀（与 render.mjs 一致）
 AUDIO_EXT = ('.wav', '.mp3', '.m4a', '.aac', '.flac')
 OUT_VOICE = os.path.join(ENG, '配音.wav')                       # 对齐的结果：去掉空白的连续配音
 OUT_SUBS = os.path.join(ENG, '字幕.srt')                        # 对齐的结果：按每段配音对齐的字幕
-SIZE = {'横版': (1920, 1080), '竖版': (1080, 1920)}            # 剪映草稿画布
+SIZE = {'横版': (1920, 1080), '竖版': (1080, 1440)}            # 剪映草稿画布（竖版 3:4，与 render.mjs 一致）
 WARN_LEN = 30                                                 # 字幕超过几个字提醒（汉字算 1，英文数字算半个；与 srt.mjs 一致）
 CN_DIGIT = '零一二三四五六七八九'
 
@@ -44,7 +45,7 @@ def load_check():
     """读开场核对结果，返回 (初版 SRT 路径, 画布宽, 画布高)"""
     ck = read_check()
     src = ck.get('voiceScript') or ck.get('script')              # 与 render.mjs 菜单 9 取稿的规则一致
-    if not src:
+    if not src or src == NONE:
         raise SystemExit('开场核对记录里没有文稿，无文稿分支不用配音')
     srt = os.path.join(ENG, os.path.splitext(os.path.basename(src))[0] + DRAFT_TAG + '.srt')
     if not os.path.exists(srt):

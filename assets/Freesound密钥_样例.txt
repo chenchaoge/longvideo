@@ -1,0 +1,21 @@
+# Freesound 密钥（做视频时用它从 Freesound 网站找真实录音的音效；不填的话，音效由 AI 自己合成）
+# 这个文件在你自己电脑的个人用户习惯档案文件夹里，不在 skill 里，也不会上传
+#
+# 怎么申请（免费）：
+# 1. 打开 https://freesound.org ，点右上角 Join 注册账号，验证邮箱后登录
+# 2. 打开 https://freesound.org/apiv2/apply ，在「Create new API credentials」下面填：
+#    Name：随便填，如 longvideo
+#    URL：不填
+#    Callback URL：https://freesound.org/home/app_permissions/permission_granted/
+#    Description：写一句英文，如 Search and download sound effects for my own video making.
+#    勾选同意条款，提交
+# 3. 提交后页面上方的列表多出一行，复制「Client secret/Api key」那一栏的长串（不是 Client id）
+#
+# 怎么填：
+# 把复制的长串粘在最下面 FREESOUND_API_KEY= 的等号后面，保存
+# 等号和它前面的变量名不要动；不加引号，等号前后不留空格
+# 以 # 开头的行都是说明，程序不读；程序和 AI 只按变量名 FREESOUND_API_KEY 取用密钥，不会把它打印出来
+# 填好保存后，跟 AI 说一句「填好了」
+#
+# 不想用了：把等号后面清空，音效就改回 AI 自己合成
+FREESOUND_API_KEY=
